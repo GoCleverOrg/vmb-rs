@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::feature::FeatureType;
 use crate::Result;
 
 /// Errors returned by the safe `vmb` wrapper.
@@ -74,6 +75,9 @@ pub enum VmbError {
     /// Failed to load the Vimba X shared library at runtime, or resolve
     /// one of its symbols. Typically surfaced from `VmbFfiRuntime::new`
     /// when the SDK is not installed on the host.
+    #[error("feature {name} has type {actual}, which does not support this operation")]
+    FeatureType { name: String, actual: FeatureType },
+
     #[error("failed to load Vimba X runtime: {message}")]
     LoadFailed {
         /// Human-readable description of the loader failure, including

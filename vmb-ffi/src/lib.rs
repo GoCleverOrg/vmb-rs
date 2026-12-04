@@ -13,6 +13,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod features;
 mod runtime;
 mod state;
 mod trampoline;

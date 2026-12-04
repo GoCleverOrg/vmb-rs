@@ -31,6 +31,8 @@ pub struct Frame<'a> {
     pub timestamp_ns: u64,
     /// Monotonically increasing frame identifier assigned by the SDK.
     pub frame_id: u64,
+    pub status: FrameStatus,
+    pub camera_timestamp: u64,
 }
 
 impl<'a> Frame<'a> {
@@ -55,7 +57,23 @@ impl<'a> Frame<'a> {
             pixel_format,
             timestamp_ns,
             frame_id,
+            status: FrameStatus::Complete,
+            camera_timestamp: 0,
         }
+    }
+
+    pub fn with_status(mut self, status: FrameStatus) -> Self {
+        self.status = status;
+        self
+    }
+
+    pub fn with_camera_timestamp(mut self, camera_timestamp: u64) -> Self {
+        self.camera_timestamp = camera_timestamp;
+        self
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.status == FrameStatus::Complete
     }
 
     /// Raw byte view of the frame.
@@ -86,6 +104,27 @@ impl<'a> Frame<'a> {
 /// Vimba's pixel format space is enormous (PFNC codes); we explicitly map
 /// only the formats our pipeline currently cares about and pass everything
 /// else through as [`PixelFormat::Other`] so the consumer can interpret it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FrameStatus {
+    Complete,
+    Incomplete,
+    TooSmall,
+    Invalid,
+    Other(i32),
+}
+
+impl FrameStatus {
+    pub fn from_raw(raw: i32) -> Self {
+        match raw {
+            0 => Self::Complete,
+            -1 => Self::Incomplete,
+            -2 => Self::TooSmall,
+            -3 => Self::Invalid,
+            other => Self::Other(other),
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
     /// 8-bit mono, one byte per pixel (`VmbPixelFormatMono8` = 0x0108_0001).
@@ -141,6 +180,33 @@ mod tests {
         assert_eq!(frame.pixel_format, PixelFormat::Mono8);
         assert_eq!(frame.timestamp_ns, 123);
         assert_eq!(frame.frame_id, 7);
+    }
+
+    #[test]
+    fn frame_defaults_to_complete_without_camera_timestamp() {
+        let frame = Frame::new(&[1], 1, 1, PixelFormat::Mono8, 5, 6);
+        assert_eq!(frame.status, FrameStatus::Complete);
+        assert!(frame.is_complete());
+        assert_eq!(frame.camera_timestamp, 0);
+    }
+
+    #[test]
+    fn frame_builders_set_status_and_camera_timestamp() {
+        let frame = Frame::new(&[1], 1, 1, PixelFormat::Mono8, 5, 6)
+            .with_status(FrameStatus::Incomplete)
+            .with_camera_timestamp(987_654_321);
+        assert_eq!(frame.status, FrameStatus::Incomplete);
+        assert!(!frame.is_complete());
+        assert_eq!(frame.camera_timestamp, 987_654_321);
+    }
+
+    #[test]
+    fn frame_status_maps_raw_codes() {
+        assert_eq!(FrameStatus::from_raw(0), FrameStatus::Complete);
+        assert_eq!(FrameStatus::from_raw(-1), FrameStatus::Incomplete);
+        assert_eq!(FrameStatus::from_raw(-2), FrameStatus::TooSmall);
+        assert_eq!(FrameStatus::from_raw(-3), FrameStatus::Invalid);
+        assert_eq!(FrameStatus::from_raw(-7), FrameStatus::Other(-7));
     }
 
     #[test]

@@ -12,8 +12,8 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
-vmb-core = { version = "0.3.0", path = "../vmb-core" }
-vmb-ffi = { version = "0.3.0", path = "../vmb-ffi" }
+vmb-core = { version = "0.4.0", path = "../vmb-core" }
+vmb-ffi = { version = "0.4.0", path = "../vmb-ffi" }
 
 [dev-dependencies]
 # Path-only: only used by the `error_drift` integration test which

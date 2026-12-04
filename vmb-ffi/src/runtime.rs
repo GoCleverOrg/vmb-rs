@@ -14,11 +14,12 @@ use std::sync::Arc;
 use tracing::{debug, info};
 use vmb_core::{
     check, error::VmbError, port::VmbRuntime, CameraHandle, CameraInfo, DiscoveryCallback,
-    DiscoveryCallbackId, DiscoveryRegistrationHandle, FrameCallback, FrameCallbackId, FrameSlotId,
-    Result,
+    DiscoveryCallbackId, DiscoveryRegistrationHandle, FeatureInfo, FrameCallback, FrameCallbackId,
+    FrameSlotId, Result,
 };
 use vmb_sys::VmbApi;
 
+use crate::features;
 use crate::state::{DiscoveryRegState, FfiState, RawCamera, STARTED};
 use crate::trampoline::{
     discovery_trampoline, frame_callback_trampoline, DiscoveryTrampolineCtx, TrampolineContext,
@@ -216,6 +217,62 @@ impl VmbRuntime for VmbFfiRuntime {
             check((self.state.api.VmbFeatureCommandRun())(raw, cmd.as_ptr()))?;
         }
         Ok(())
+    }
+
+    fn feature_info(&self, h: CameraHandle, name: &str) -> Result<FeatureInfo> {
+        features::info(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn get_feature_int(&self, h: CameraHandle, name: &str) -> Result<i64> {
+        features::get_int(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn set_feature_int(&self, h: CameraHandle, name: &str, value: i64) -> Result<()> {
+        features::set_int(&self.state.api, self.resolve_camera(h)?, name, value)
+    }
+
+    fn feature_int_range(&self, h: CameraHandle, name: &str) -> Result<(i64, i64, i64)> {
+        features::int_range(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn get_feature_float(&self, h: CameraHandle, name: &str) -> Result<f64> {
+        features::get_float(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn set_feature_float(&self, h: CameraHandle, name: &str, value: f64) -> Result<()> {
+        features::set_float(&self.state.api, self.resolve_camera(h)?, name, value)
+    }
+
+    fn feature_float_range(&self, h: CameraHandle, name: &str) -> Result<(f64, f64, Option<f64>)> {
+        features::float_range(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn get_feature_bool(&self, h: CameraHandle, name: &str) -> Result<bool> {
+        features::get_bool(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn set_feature_bool(&self, h: CameraHandle, name: &str, value: bool) -> Result<()> {
+        features::set_bool(&self.state.api, self.resolve_camera(h)?, name, value)
+    }
+
+    fn get_feature_enum(&self, h: CameraHandle, name: &str) -> Result<String> {
+        features::get_enum(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn set_feature_enum(&self, h: CameraHandle, name: &str, value: &str) -> Result<()> {
+        features::set_enum(&self.state.api, self.resolve_camera(h)?, name, value)
+    }
+
+    fn feature_enum_entries(&self, h: CameraHandle, name: &str) -> Result<Vec<String>> {
+        features::enum_entries(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn get_feature_string(&self, h: CameraHandle, name: &str) -> Result<String> {
+        features::get_string(&self.state.api, self.resolve_camera(h)?, name)
+    }
+
+    fn set_feature_string(&self, h: CameraHandle, name: &str, value: &str) -> Result<()> {
+        features::set_string(&self.state.api, self.resolve_camera(h)?, name, value)
     }
 
     // --- Capture --------------------------------------------------------

@@ -39,6 +39,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::callback::FrameCallback;
+use crate::feature::FeatureInfo;
 use crate::types::{
     CameraHandle, CameraInfo, DiscoveryCallbackId, DiscoveryEvent, DiscoveryRegistrationHandle,
     FrameCallbackId, FrameSlotId,
@@ -97,6 +98,34 @@ pub trait VmbRuntime: Send + Sync + 'static {
 
     /// Run a GenICam feature command (e.g. `"AcquisitionStart"`).
     fn run_feature_command(&self, h: CameraHandle, name: &str) -> Result<()>;
+
+    fn feature_info(&self, h: CameraHandle, name: &str) -> Result<FeatureInfo>;
+
+    fn get_feature_int(&self, h: CameraHandle, name: &str) -> Result<i64>;
+
+    fn set_feature_int(&self, h: CameraHandle, name: &str, value: i64) -> Result<()>;
+
+    fn feature_int_range(&self, h: CameraHandle, name: &str) -> Result<(i64, i64, i64)>;
+
+    fn get_feature_float(&self, h: CameraHandle, name: &str) -> Result<f64>;
+
+    fn set_feature_float(&self, h: CameraHandle, name: &str, value: f64) -> Result<()>;
+
+    fn feature_float_range(&self, h: CameraHandle, name: &str) -> Result<(f64, f64, Option<f64>)>;
+
+    fn get_feature_bool(&self, h: CameraHandle, name: &str) -> Result<bool>;
+
+    fn set_feature_bool(&self, h: CameraHandle, name: &str, value: bool) -> Result<()>;
+
+    fn get_feature_enum(&self, h: CameraHandle, name: &str) -> Result<String>;
+
+    fn set_feature_enum(&self, h: CameraHandle, name: &str, value: &str) -> Result<()>;
+
+    fn feature_enum_entries(&self, h: CameraHandle, name: &str) -> Result<Vec<String>>;
+
+    fn get_feature_string(&self, h: CameraHandle, name: &str) -> Result<String>;
+
+    fn set_feature_string(&self, h: CameraHandle, name: &str, value: &str) -> Result<()>;
 
     // -- Capture -------------------------------------------------------
 
