@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::callback::FrameCallback;
+use crate::feature::{FeatureInfo, FeatureRange, FeatureType, FeatureValue};
 use crate::frame::Frame;
 use crate::port::VmbRuntime;
 use crate::types::{CameraHandle, FrameCallbackId, FrameSlotId};
@@ -62,9 +63,85 @@ impl<R: VmbRuntime> Camera<R> {
         self.runtime.load_settings(self.handle, path)
     }
 
-    /// Start continuous capture.
+    pub fn feature_info(&self, name: &str) -> Result<FeatureInfo> {
+        self.runtime.feature_info(self.handle, name)
+    }
+
+    pub fn feature(&self, name: &str) -> Result<FeatureValue> {
+        let h = self.handle;
+        let rt = &self.runtime;
+        match self.feature_info(name)?.feature_type {
+            FeatureType::Int => rt.get_feature_int(h, name).map(FeatureValue::Int),
+            FeatureType::Float => rt.get_feature_float(h, name).map(FeatureValue::Float),
+            FeatureType::Bool => rt.get_feature_bool(h, name).map(FeatureValue::Bool),
+            FeatureType::Enum => rt.get_feature_enum(h, name).map(FeatureValue::Enum),
+            FeatureType::String => rt.get_feature_string(h, name).map(FeatureValue::String),
+            other => Err(type_error(name, other)),
+        }
+    }
+
+    pub fn set_feature(&self, name: &str, value: impl Into<FeatureValue>) -> Result<()> {
+        let h = self.handle;
+        let rt = &self.runtime;
+        let actual = self.feature_info(name)?.feature_type;
+        match value.into().coerce(actual) {
+            Some(FeatureValue::Int(v)) => rt.set_feature_int(h, name, v),
+            Some(FeatureValue::Float(v)) => rt.set_feature_float(h, name, v),
+            Some(FeatureValue::Bool(v)) => rt.set_feature_bool(h, name, v),
+            Some(FeatureValue::Enum(v)) => rt.set_feature_enum(h, name, &v),
+            Some(FeatureValue::String(v)) => rt.set_feature_string(h, name, &v),
+            None => Err(type_error(name, actual)),
+        }
+    }
+
+    pub fn feature_range(&self, name: &str) -> Result<FeatureRange> {
+        let h = self.handle;
+        let rt = &self.runtime;
+        match self.feature_info(name)?.feature_type {
+            FeatureType::Int => {
+                let (min, max, increment) = rt.feature_int_range(h, name)?;
+                Ok(FeatureRange::Int {
+                    min,
+                    max,
+                    increment,
+                })
+            }
+            FeatureType::Float => {
+                let (min, max, increment) = rt.feature_float_range(h, name)?;
+                Ok(FeatureRange::Float {
+                    min,
+                    max,
+                    increment,
+                })
+            }
+            FeatureType::Enum => rt.feature_enum_entries(h, name).map(FeatureRange::Enum),
+            other => Err(type_error(name, other)),
+        }
+    }
+
+    pub fn run_command(&self, name: &str) -> Result<()> {
+        self.runtime.run_feature_command(self.handle, name)
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub fn start_capture<F>(&mut self, num_buffers: usize, callback: F) -> Result<()>
+    where
+        F: for<'a> Fn(&Frame<'a>) + Send + Sync + 'static,
+    {
+        self.start_capture_all(num_buffers, move |frame| {
+            if frame.is_complete() {
+                callback(frame);
+            }
+        })
+    }
+
+    /// Start continuous capture, delivering every frame the SDK returns.
     ///
-    /// The closure is invoked for every received frame; it MUST be fast
+    /// The closure is invoked for every received frame, complete or not
+    /// (see [`Frame::status`]); it MUST be fast
     /// and immediately copy the frame bytes (the adapter re-queues the
     /// buffer as soon as the callback returns). The closure may run on
     /// any thread the adapter chooses and must be `Send + Sync`.
@@ -81,7 +158,7 @@ impl<R: VmbRuntime> Camera<R> {
     /// where the SDK could otherwise hold pointers into callback
     /// allocations that get dropped when `Camera::drop` skips
     /// `stop_capture`.
-    pub fn start_capture<F>(&mut self, num_buffers: usize, callback: F) -> Result<()>
+    pub fn start_capture_all<F>(&mut self, num_buffers: usize, callback: F) -> Result<()>
     where
         F: for<'a> Fn(&Frame<'a>) + Send + Sync + 'static,
     {
@@ -144,6 +221,13 @@ impl<R: VmbRuntime> Camera<R> {
         self.runtime.frame_revoke_all(self.handle);
         self.runtime.uninstall_frame_callback(session.callback_id);
         Ok(())
+    }
+}
+
+fn type_error(name: &str, actual: FeatureType) -> VmbError {
+    VmbError::FeatureType {
+        name: name.to_string(),
+        actual,
     }
 }
 

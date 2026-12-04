@@ -13,5 +13,5 @@ version.workspace = true
 
 [dependencies]
 tracing = { workspace = true }
-vmb-core = { version = "0.3.0", path = "../vmb-core" }
-vmb-sys = { version = "0.3.0", path = "../vmb-sys" }
+vmb-core = { version = "0.4.0", path = "../vmb-core" }
+vmb-sys = { version = "0.4.0", path = "../vmb-sys" }

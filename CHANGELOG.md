@@ -4,6 +4,37 @@ All notable changes to the `vmb-rs` workspace will be documented in this
 file. The format is based on [Keep a Changelog](https://keepachangelog.com),
 and this project adheres to [Semantic Versioning](https://semver.org).
 
+## [0.4.0]
+
+### Added
+
+- Typed GenICam feature access on `VmbRuntime`: `feature_info`,
+  `get_/set_feature_{int,float,bool,enum,string}`, `feature_int_range`,
+  `feature_float_range` and `feature_enum_entries` (available entries
+  only), implemented in `vmb-ffi` and `vmb-fake`.
+- `Camera::feature`, `Camera::set_feature` (coerces the value to the
+  feature's type), `Camera::feature_range`, `Camera::feature_info`,
+  `Camera::run_command` and `Camera::is_capturing`.
+- `FeatureType`, `FeatureValue`, `FeatureRange`, `FeatureInfo` and
+  `VmbError::FeatureType`.
+- `Frame::status` (`FrameStatus`) and `Frame::camera_timestamp` (the
+  camera's `VmbFrame_t.timestamp`), with `Frame::with_status`,
+  `Frame::with_camera_timestamp` and `Frame::is_complete`.
+- `Camera::start_capture_all`, which delivers every frame the SDK
+  returns, incomplete ones included.
+- `vmb-fake`: `define_feature`, `define_feature_with_range`,
+  `define_read_only_feature`, `define_command`, `feature_value` and
+  `deliver_frame_with_status`; new `FakeCall` and `Method` variants for
+  feature calls.
+
+### Changed — breaking
+
+- `VmbRuntime` gained the feature methods above; out-of-tree adapters
+  must implement them.
+- The `vmb-ffi` frame trampoline now hands every frame to the callback
+  with its status. `Camera::start_capture` keeps its contract by
+  filtering to complete frames.
+
 ## [0.3.0] — unreleased
 
 ### Changed — breaking

@@ -23,6 +23,7 @@ pub mod callback;
 pub mod camera;
 pub mod discovery;
 pub mod error;
+pub mod feature;
 pub mod frame;
 pub mod port;
 pub mod system;
@@ -32,7 +33,8 @@ pub use callback::FrameCallback;
 pub use camera::Camera;
 pub use discovery::{register_camera_discovery, DiscoveryRegistration};
 pub use error::{check, error_name, VmbError};
-pub use frame::{Frame, PixelFormat};
+pub use feature::{FeatureInfo, FeatureRange, FeatureType, FeatureValue};
+pub use frame::{Frame, FrameStatus, PixelFormat};
 pub use port::{DiscoveryCallback, VmbRuntime};
 pub use system::VmbSystem;
 pub use types::{

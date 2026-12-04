@@ -197,14 +197,13 @@ unsafe extern "C" fn spy_cameras_list(
     }
     if !info.is_null() {
         let count = list_len.min(m.cameras_count);
-        for i in 0..count as usize {
+        for (i, fx) in m.cameras_fixture.iter().enumerate().take(count as usize) {
             // SAFETY: `info[i]` is a valid slot allocated by the caller.
             let dst = unsafe { info.add(i).as_mut().unwrap() };
             // Zero-initialise (mimics real SDK behaviour).
             // SAFETY: a zeroed `VmbCameraInfo_t` is a valid bit pattern
             // (all integer / nullable pointer fields).
             *dst = unsafe { std::mem::zeroed() };
-            let fx = &m.cameras_fixture[i];
             dst.cameraIdString = fx.id.as_ref().map(|s| s.as_ptr()).unwrap_or(ptr::null());
             dst.modelName = fx.model.as_ref().map(|s| s.as_ptr()).unwrap_or(ptr::null());
             dst.serialString = fx
@@ -894,5 +893,56 @@ fn frame_trampoline_invokes_queue_frame_callback() {
     // Revoke frames so the runtime releases the trampoline context
     // before the runtime itself goes out of scope at test end (avoids
     // letting the mock pointer dangle past the lock guard).
+    rt.frame_revoke_all(h);
+}
+
+#[test]
+fn frame_trampoline_delivers_incomplete_frames_with_camera_timestamp() {
+    let (_g, rt) = setup();
+    with_mock(|m| {
+        m.camera_open_handle = 0x1000 as VmbHandle_t;
+    });
+
+    static SEEN: Mutex<Vec<(vmb_core::FrameStatus, u64, u64)>> = Mutex::new(Vec::new());
+    SEEN.lock().unwrap().clear();
+
+    let h = rt.open_camera("cam").expect("open");
+    let slot = rt.announce_frame(h, 8).expect("announce");
+    let cb = Arc::new(FrameCallback::new(|f: &Frame<'_>| {
+        SEEN.lock()
+            .unwrap()
+            .push((f.status, f.camera_timestamp, f.frame_id));
+    }));
+    let cb_id = rt.install_frame_callback(Arc::clone(&cb));
+    rt.queue_frame(h, slot, cb_id).expect("queue");
+
+    let (frame_ptr, trampoline) = {
+        let m = MOCK.lock().unwrap();
+        (m.last_queued_frame_ptr, m.last_queued_callback)
+    };
+    let trampoline = trampoline.expect("trampoline registered");
+    let frame = unsafe { &mut *(frame_ptr as *mut VmbFrame_t) };
+    frame.receiveStatus = -1;
+    frame.timestamp = 123_456_789;
+    frame.frameID = 42;
+    unsafe {
+        trampoline(0x1000 as VmbHandle_t, std::ptr::null_mut(), frame as *mut _);
+    }
+    frame.receiveStatus = 0;
+    frame.timestamp = 123_456_999;
+    frame.frameID = 43;
+    unsafe {
+        trampoline(0x1000 as VmbHandle_t, std::ptr::null_mut(), frame as *mut _);
+    }
+
+    assert_eq!(
+        *SEEN.lock().unwrap(),
+        vec![
+            (vmb_core::FrameStatus::Incomplete, 123_456_789, 42),
+            (vmb_core::FrameStatus::Complete, 123_456_999, 43),
+        ]
+    );
+    assert_eq!(MOCK.lock().unwrap().capture_frame_queue_calls, 3);
+    drop(cb);
     rt.frame_revoke_all(h);
 }

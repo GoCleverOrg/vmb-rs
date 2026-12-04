@@ -18,7 +18,7 @@ use std::slice;
 use std::sync::Arc;
 
 use tracing::warn;
-use vmb_core::{DiscoveryCallback, DiscoveryEvent, Frame, FrameCallback, PixelFormat};
+use vmb_core::{DiscoveryCallback, DiscoveryEvent, Frame, FrameCallback, FrameStatus, PixelFormat};
 use vmb_sys::VmbApi;
 
 use crate::util::cstr_to_owned;
@@ -146,34 +146,33 @@ pub(crate) unsafe extern "C" fn frame_callback_trampoline(
         // callbacks).
         let ctx = unsafe { &*ctx_ptr };
 
-        // `VmbFrameStatusComplete = 0` — dispatch only completed frames.
-        if frame.receiveStatus == 0 {
-            let data_ptr = frame.imageData as *const u8;
-            let data_len = frame.bufferSize as usize;
-            let data_slice: &[u8] = if data_ptr.is_null() || data_len == 0 {
-                &[]
-            } else {
-                // SAFETY: the SDK filled `imageData` with at least
-                // `bufferSize` valid bytes for this frame.
-                unsafe { slice::from_raw_parts(data_ptr, data_len) }
-            };
+        let data_ptr = frame.imageData as *const u8;
+        let data_len = frame.bufferSize as usize;
+        let data_slice: &[u8] = if data_ptr.is_null() || data_len == 0 {
+            &[]
+        } else {
+            // SAFETY: the SDK filled `imageData` with at least
+            // `bufferSize` valid bytes for this frame.
+            unsafe { slice::from_raw_parts(data_ptr, data_len) }
+        };
 
-            let host_ts_ns = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
+        let host_ts_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
 
-            let rust_frame = Frame::new(
-                data_slice,
-                frame.width,
-                frame.height,
-                PixelFormat::from_raw(frame.pixelFormat),
-                host_ts_ns,
-                frame.frameID,
-            );
+        let rust_frame = Frame::new(
+            data_slice,
+            frame.width,
+            frame.height,
+            PixelFormat::from_raw(frame.pixelFormat),
+            host_ts_ns,
+            frame.frameID,
+        )
+        .with_status(FrameStatus::from_raw(frame.receiveStatus))
+        .with_camera_timestamp(frame.timestamp);
 
-            ctx.callback.invoke(&rust_frame);
-        }
+        ctx.callback.invoke(&rust_frame);
 
         // Re-queue the frame so the SDK keeps delivering. Best-effort;
         // error codes are unrecoverable from inside a C callback.

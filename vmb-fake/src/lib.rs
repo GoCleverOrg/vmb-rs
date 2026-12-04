@@ -30,8 +30,9 @@ use std::sync::{Arc, Mutex};
 
 use vmb_core::{
     error::VmbError, port::VmbRuntime, CameraHandle, CameraInfo, DiscoveryCallback,
-    DiscoveryCallbackId, DiscoveryEvent, DiscoveryRegistrationHandle, Frame, FrameCallback,
-    FrameCallbackId, FrameSlotId, PixelFormat, Result,
+    DiscoveryCallbackId, DiscoveryEvent, DiscoveryRegistrationHandle, FeatureInfo, FeatureRange,
+    FeatureType, FeatureValue, Frame, FrameCallback, FrameCallbackId, FrameSlotId, FrameStatus,
+    PixelFormat, Result,
 };
 
 /// One recorded port-method invocation.
@@ -51,6 +52,10 @@ pub enum FakeCall {
     LoadSettings(CameraHandle, PathBuf),
     /// `run_feature_command(h, name)` was called.
     RunFeatureCommand(CameraHandle, String),
+    FeatureInfo(CameraHandle, String),
+    GetFeature(CameraHandle, String),
+    SetFeature(CameraHandle, String, FeatureValue),
+    FeatureRange(CameraHandle, String),
     /// `payload_size(h)` was called.
     PayloadSize(CameraHandle),
     /// `announce_frame(h, size)` was called.
@@ -87,6 +92,10 @@ pub enum Method {
     OpenCamera,
     LoadSettings,
     RunFeatureCommand,
+    FeatureInfo,
+    GetFeature,
+    SetFeature,
+    FeatureRange,
     PayloadSize,
     AnnounceFrame,
     CaptureStart,
@@ -106,6 +115,42 @@ struct Config {
     camera_list: Vec<CameraInfo>,
     /// Payload size returned by `payload_size`.
     payload_size: u32,
+    features: HashMap<String, FakeFeature>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeFeature {
+    feature_type: FeatureType,
+    value: Option<FeatureValue>,
+    range: Option<FeatureRange>,
+    writable: bool,
+}
+
+fn sdk_error(code: i32, message: String) -> VmbError {
+    VmbError::Sdk { code, message }
+}
+
+fn not_found(name: &str) -> VmbError {
+    sdk_error(-3, format!("feature {name} not found"))
+}
+
+fn wrong_type(name: &str) -> VmbError {
+    sdk_error(-10, format!("feature {name} has another type"))
+}
+
+fn invalid_value(name: &str) -> VmbError {
+    sdk_error(-11, format!("value out of range for feature {name}"))
+}
+
+fn within_range(range: Option<&FeatureRange>, value: &FeatureValue) -> bool {
+    match (range, value) {
+        (Some(FeatureRange::Int { min, max, .. }), FeatureValue::Int(v)) => v >= min && v <= max,
+        (Some(FeatureRange::Float { min, max, .. }), FeatureValue::Float(v)) => {
+            v >= min && v <= max
+        }
+        (Some(FeatureRange::Enum(entries)), FeatureValue::Enum(v)) => entries.contains(v),
+        _ => true,
+    }
 }
 
 struct State {
@@ -155,6 +200,46 @@ impl State {
 
     /// If the caller has rigged the `n`-th call to this method to fail,
     /// return the injected error. Otherwise return `Ok(())`.
+    fn feature(&self, name: &str, expected: FeatureType) -> Result<FakeFeature> {
+        let cfg = self.config.lock().unwrap();
+        let feature = cfg.features.get(name).ok_or_else(|| not_found(name))?;
+        if feature.feature_type != expected {
+            return Err(wrong_type(name));
+        }
+        Ok(feature.clone())
+    }
+
+    fn get(&self, h: CameraHandle, name: &str, expected: FeatureType) -> Result<FeatureValue> {
+        self.record(FakeCall::GetFeature(h, name.to_string()));
+        self.maybe_fail(Method::GetFeature)?;
+        self.feature(name, expected)?
+            .value
+            .ok_or_else(|| wrong_type(name))
+    }
+
+    fn set(&self, h: CameraHandle, name: &str, value: FeatureValue) -> Result<()> {
+        self.record(FakeCall::SetFeature(h, name.to_string(), value.clone()));
+        self.maybe_fail(Method::SetFeature)?;
+        let feature = self.feature(name, value.feature_type())?;
+        if !feature.writable {
+            return Err(sdk_error(-6, format!("feature {name} is not writable")));
+        }
+        if !within_range(feature.range.as_ref(), &value) {
+            return Err(invalid_value(name));
+        }
+        let mut cfg = self.config.lock().unwrap();
+        if let Some(stored) = cfg.features.get_mut(name) {
+            stored.value = Some(value);
+        }
+        Ok(())
+    }
+
+    fn range(&self, h: CameraHandle, name: &str, expected: FeatureType) -> Result<FakeFeature> {
+        self.record(FakeCall::FeatureRange(h, name.to_string()));
+        self.maybe_fail(Method::FeatureRange)?;
+        self.feature(name, expected)
+    }
+
     fn maybe_fail(&self, method: Method) -> Result<()> {
         let mut cfg = self.config.lock().unwrap();
         let counter = cfg.counters.entry(method).or_insert(0);
@@ -258,6 +343,59 @@ impl FakeVmbRuntime {
     /// // No OpenCamera call was recorded:
     /// assert!(fake.calls().is_empty());
     /// ```
+    pub fn define_feature(&self, name: &str, value: impl Into<FeatureValue>) {
+        let value = value.into();
+        self.insert_feature(name, value.feature_type(), Some(value), None, true);
+    }
+
+    pub fn define_feature_with_range(
+        &self,
+        name: &str,
+        value: impl Into<FeatureValue>,
+        range: FeatureRange,
+    ) {
+        let value = value.into();
+        self.insert_feature(name, value.feature_type(), Some(value), Some(range), true);
+    }
+
+    pub fn define_read_only_feature(&self, name: &str, value: impl Into<FeatureValue>) {
+        let value = value.into();
+        self.insert_feature(name, value.feature_type(), Some(value), None, false);
+    }
+
+    pub fn define_command(&self, name: &str) {
+        self.insert_feature(name, FeatureType::Command, None, None, true);
+    }
+
+    pub fn feature_value(&self, name: &str) -> Option<FeatureValue> {
+        self.state
+            .config
+            .lock()
+            .unwrap()
+            .features
+            .get(name)
+            .and_then(|f| f.value.clone())
+    }
+
+    fn insert_feature(
+        &self,
+        name: &str,
+        feature_type: FeatureType,
+        value: Option<FeatureValue>,
+        range: Option<FeatureRange>,
+        writable: bool,
+    ) {
+        self.state.config.lock().unwrap().features.insert(
+            name.to_string(),
+            FakeFeature {
+                feature_type,
+                value,
+                range,
+                writable,
+            },
+        );
+    }
+
     pub fn pre_open_camera(&self, id: &str) -> CameraHandle {
         let handle = CameraHandle::new(self.state.next_id());
         self.state
@@ -326,6 +464,25 @@ impl FakeVmbRuntime {
         height: u32,
         pixel_format: PixelFormat,
     ) -> bool {
+        self.deliver_frame_with_status(
+            camera,
+            bytes,
+            width,
+            height,
+            pixel_format,
+            FrameStatus::Complete,
+        )
+    }
+
+    pub fn deliver_frame_with_status(
+        &self,
+        camera: CameraHandle,
+        bytes: &[u8],
+        width: u32,
+        height: u32,
+        pixel_format: PixelFormat,
+        status: FrameStatus,
+    ) -> bool {
         let slot_cb = {
             let active = self.state.active_captures.lock().unwrap();
             active.get(&camera).and_then(|slots| slots.first().copied())
@@ -343,8 +500,10 @@ impl FakeVmbRuntime {
         let Some(cb) = cb else { return false };
 
         let frame_id = self.state.next_u64();
-        let ts_ns = frame_id; // deterministic for tests
-        let frame = Frame::new(bytes, width, height, pixel_format, ts_ns, frame_id);
+        let ts_ns = frame_id;
+        let frame = Frame::new(bytes, width, height, pixel_format, ts_ns, frame_id)
+            .with_status(status)
+            .with_camera_timestamp(frame_id * 1_000);
         cb.invoke(&frame);
         true
     }
@@ -404,6 +563,109 @@ impl VmbRuntime for FakeVmbRuntime {
         self.state
             .record(FakeCall::RunFeatureCommand(h, name.to_string()));
         self.state.maybe_fail(Method::RunFeatureCommand)
+    }
+
+    fn feature_info(&self, h: CameraHandle, name: &str) -> Result<FeatureInfo> {
+        self.state
+            .record(FakeCall::FeatureInfo(h, name.to_string()));
+        self.state.maybe_fail(Method::FeatureInfo)?;
+        let cfg = self.state.config.lock().unwrap();
+        let feature = cfg.features.get(name).ok_or_else(|| not_found(name))?;
+        Ok(FeatureInfo {
+            name: name.to_string(),
+            feature_type: feature.feature_type,
+            unit: String::new(),
+            readable: feature.value.is_some(),
+            writable: feature.writable,
+        })
+    }
+
+    fn get_feature_int(&self, h: CameraHandle, name: &str) -> Result<i64> {
+        match self.state.get(h, name, FeatureType::Int)? {
+            FeatureValue::Int(v) => Ok(v),
+            _ => Err(wrong_type(name)),
+        }
+    }
+
+    fn set_feature_int(&self, h: CameraHandle, name: &str, value: i64) -> Result<()> {
+        self.state.set(h, name, FeatureValue::Int(value))
+    }
+
+    fn feature_int_range(&self, h: CameraHandle, name: &str) -> Result<(i64, i64, i64)> {
+        match self.state.range(h, name, FeatureType::Int)?.range {
+            Some(FeatureRange::Int {
+                min,
+                max,
+                increment,
+            }) => Ok((min, max, increment)),
+            _ => Ok((i64::MIN, i64::MAX, 1)),
+        }
+    }
+
+    fn get_feature_float(&self, h: CameraHandle, name: &str) -> Result<f64> {
+        match self.state.get(h, name, FeatureType::Float)? {
+            FeatureValue::Float(v) => Ok(v),
+            _ => Err(wrong_type(name)),
+        }
+    }
+
+    fn set_feature_float(&self, h: CameraHandle, name: &str, value: f64) -> Result<()> {
+        self.state.set(h, name, FeatureValue::Float(value))
+    }
+
+    fn feature_float_range(&self, h: CameraHandle, name: &str) -> Result<(f64, f64, Option<f64>)> {
+        match self.state.range(h, name, FeatureType::Float)?.range {
+            Some(FeatureRange::Float {
+                min,
+                max,
+                increment,
+            }) => Ok((min, max, increment)),
+            _ => Ok((f64::MIN, f64::MAX, None)),
+        }
+    }
+
+    fn get_feature_bool(&self, h: CameraHandle, name: &str) -> Result<bool> {
+        match self.state.get(h, name, FeatureType::Bool)? {
+            FeatureValue::Bool(v) => Ok(v),
+            _ => Err(wrong_type(name)),
+        }
+    }
+
+    fn set_feature_bool(&self, h: CameraHandle, name: &str, value: bool) -> Result<()> {
+        self.state.set(h, name, FeatureValue::Bool(value))
+    }
+
+    fn get_feature_enum(&self, h: CameraHandle, name: &str) -> Result<String> {
+        match self.state.get(h, name, FeatureType::Enum)? {
+            FeatureValue::Enum(v) => Ok(v),
+            _ => Err(wrong_type(name)),
+        }
+    }
+
+    fn set_feature_enum(&self, h: CameraHandle, name: &str, value: &str) -> Result<()> {
+        self.state
+            .set(h, name, FeatureValue::Enum(value.to_string()))
+    }
+
+    fn feature_enum_entries(&self, h: CameraHandle, name: &str) -> Result<Vec<String>> {
+        let feature = self.state.range(h, name, FeatureType::Enum)?;
+        match (feature.range, feature.value) {
+            (Some(FeatureRange::Enum(entries)), _) => Ok(entries),
+            (_, Some(FeatureValue::Enum(current))) => Ok(vec![current]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn get_feature_string(&self, h: CameraHandle, name: &str) -> Result<String> {
+        match self.state.get(h, name, FeatureType::String)? {
+            FeatureValue::String(v) => Ok(v),
+            _ => Err(wrong_type(name)),
+        }
+    }
+
+    fn set_feature_string(&self, h: CameraHandle, name: &str, value: &str) -> Result<()> {
+        self.state
+            .set(h, name, FeatureValue::String(value.to_string()))
     }
 
     // --- Capture ------------------------------------------------------
