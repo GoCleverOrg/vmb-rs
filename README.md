@@ -87,8 +87,11 @@ This workspace follows semantic versioning. While the major version is `0`:
 - Breaking changes bump the MINOR digit (0.2.x → 0.3.0)
 - Non-breaking additions bump PATCH (0.3.0 → 0.3.1)
 
-Releases are tag-triggered (`v*.*.*` tags on `main`) and automatically
-published to crates.io by GitHub Actions.
+Checks are local only: `make lint` and `make test`. Tag a release `vX.Y.Z` on
+`main`; a tag runs nothing. Publishing to crates.io has no local script yet, so
+it stays the on-demand `Release` workflow (`.github/workflows/release.yml`,
+`workflow_dispatch` only, input `version`; versions already on crates.io are
+skipped), GoCleverOrg/infra#2488.
 
 ## License
 
